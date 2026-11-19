@@ -1,0 +1,126 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (e.g. v1.0.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build & Publish Release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Resolve Version
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VERSION="${{ inputs.tag }}"
+          else
+            VERSION="${GITHUB_REF_NAME}"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "commit=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+          echo "date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+      - name: Vet & Test
+        run: |
+          go vet ./...
+          go test -count=1 ./...
+
+      - name: Build Desktop Client & Aggregation Server Artifacts
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          COMMIT: ${{ steps.meta.outputs.commit }}
+          DATE: ${{ steps.meta.outputs.date }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release stage
+
+          BASE_LDFLAGS="-s -w -X agy-stats/internal/version.Version=${VERSION} -X agy-stats/internal/version.Commit=${COMMIT} -X agy-stats/internal/version.Date=${DATE}"
+
+          build_client() {
+            local goos="$1" goarch="$2" ext="$3" extra_ldflags="$4"
+            local dir="stage/agy-stats_${VERSION}_${goos}_${goarch}"
+            mkdir -p "$dir"
+            CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" \
+              go build -trimpath -ldflags="${BASE_LDFLAGS} ${extra_ldflags}" \
+              -o "${dir}/agy-stats${ext}" ./cmd/agy-stats
+            cp README.md LICENSE "$dir/"
+            if [ "$goos" = "windows" ]; then
+              (cd "$dir" && zip -q -r "../../release/agy-stats_${VERSION}_${goos}_${goarch}.zip" .)
+            else
+              tar -C "$dir" -czf "release/agy-stats_${VERSION}_${goos}_${goarch}.tar.gz" .
+            fi
+          }
+
+          build_server() {
+            local goos="$1" goarch="$2" ext="$3"
+            local dir="stage/agy-stats-server_${VERSION}_${goos}_${goarch}"
+            mkdir -p "$dir/deploy"
+            CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" \
+              go build -trimpath -ldflags="${BASE_LDFLAGS}" \
+              -o "${dir}/agy-stats-server${ext}" ./cmd/agy-stats-server
+            cp LICENSE "$dir/"
+            cp deploy/DEPLOY.md "$dir/deploy/"
+            if [ "$goos" = "linux" ]; then
+              cp deploy/agy-stats-server.service "$dir/deploy/"
+            fi
+            if [ "$goos" = "windows" ]; then
+              (cd "$dir" && zip -q -r "../../release/agy-stats-server_${VERSION}_${goos}_${goarch}.zip" .)
+            else
+              tar -C "$dir" -czf "release/agy-stats-server_${VERSION}_${goos}_${goarch}.tar.gz" .
+            fi
+          }
+
+          # Desktop clients
+          build_client windows amd64 ".exe" "-H windowsgui"
+          build_client linux   amd64 ""     ""
+          build_client darwin  arm64 ""     ""
+          build_client darwin  amd64 ""     ""
+
+          # Aggregation servers (with embedded Web UI & headless local ingestion)
+          build_server linux   amd64 ""
+          build_server linux   arm64 ""
+          build_server windows amd64 ".exe"
+          build_server darwin  arm64 ""
+
+          # Checksums
+          (cd release && sha256sum * > SHA256SUMS.txt)
+          ls -lh release/
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            gh release upload "$VERSION" release/* --clobber
+          else
+            gh release create "$VERSION" release/* \
+              --title "agy-stats ${VERSION}" \
+              --generate-notes
+          fi

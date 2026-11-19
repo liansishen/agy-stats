@@ -1,0 +1,36 @@
+[Unit]
+Description=Antigravity CLI Multi-Device Usage Aggregation Server
+After=network-online.target tailscaled.service
+Wants=network-online.target tailscaled.service
+
+[Service]
+Type=simple
+# 请修改为你平时在 Homeserver 上运行 Antigravity CLI 的 Linux 用户名
+# 这样服务才能以只读模式顺畅直采本机的 ~/.gemini/antigravity-cli 数据
+User=YOUR_LINUX_USER
+Group=YOUR_LINUX_USER
+
+WorkingDirectory=/var/lib/agy-stats
+ExecStart=/usr/local/bin/agy-stats-server
+
+# 建议直接绑定 Homeserver 的 Tailscale IP（通过 `tailscale ip -4` 查看）
+# 若希望同时允许局域网访问可改为 :8090
+Environment="AGY_LISTEN=0.0.0.0:8090"
+Environment="AGY_DB=/var/lib/agy-stats/stats.db"
+Environment="AGY_SERVER_NAME=Homeserver"
+
+# 访问密钥（桌面端和 Web 端填写同一密钥；如完全信任 Tailnet 可留空）
+Environment="AGY_TOKEN=CHANGE_ME_TO_A_RANDOM_SECRET"
+
+# 开启 Homeserver 本机直采（自动定时只读扫描本机 Antigravity CLI 用量）
+Environment="AGY_LOCAL_DATA_DIR=/home/YOUR_LINUX_USER/.gemini/antigravity-cli"
+Environment="AGY_LOCAL_DEVICE_NAME=Homeserver"
+Environment="AGY_LOCAL_SCAN_INTERVAL=30s"
+Environment="AGY_LOCAL_SYNC_METADATA=true"
+
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

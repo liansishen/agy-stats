@@ -1,0 +1,24 @@
+# Compiled binaries & build outputs
+/agy-stats
+/agy-stats.exe
+/agy-stats-server
+/agy-stats-server.exe
+*.exe
+dist/
+release/
+
+# Local caches, databases & secrets
+*.gob
+*.gob.tmp
+*.db
+*.db-shm
+*.db-wal
+*.env
+config.json
+
+# OS / Editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

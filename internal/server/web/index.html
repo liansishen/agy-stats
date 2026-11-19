@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Antigravity CLI 用量统计</title>
+  <link rel="icon" type="image/png" href="/favicon.png">
+  <link rel="apple-touch-icon" href="/favicon.png">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <div id="auth-gate" class="auth-gate hidden">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <img src="/favicon.png" alt="agy-stats" width="40" height="40">
+        <div>
+          <h1>Antigravity CLI 用量统计</h1>
+          <p class="muted">多设备汇聚面板 · 请输入访问密钥</p>
+        </div>
+      </div>
+      <form id="auth-form">
+        <label class="field-label" for="auth-token-input">访问密钥 (AGY_TOKEN)</label>
+        <input id="auth-token-input" type="password" class="input full" placeholder="输入服务端设置的 Bearer Token" autocomplete="current-password" required>
+        <div id="auth-error" class="error-text hidden"></div>
+        <button type="submit" class="btn primary full">进入面板</button>
+      </form>
+    </div>
+  </div>
+
+  <div id="app-shell" class="app-shell hidden">
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <img src="/favicon.png" alt="logo" width="24" height="24">
+          <span class="brand-title">Antigravity CLI 用量统计</span>
+        </div>
+        <nav class="tabs" role="tablist">
+          <button class="tab active" data-tab="overview">总览与模型</button>
+          <button class="tab" data-tab="requests">请求明细</button>
+        </nav>
+      </div>
+      <div class="topbar-right">
+        <span id="global-badge" class="badge">-- 设备 · -- 请求</span>
+        <span id="updated-at" class="muted small hide-sm">等待加载...</span>
+        <button id="btn-refresh" class="btn">刷新</button>
+        <button id="btn-theme" class="btn" title="切换浅色 / 深色主题">主题</button>
+        <button id="btn-settings" class="btn">设置</button>
+      </div>
+    </header>
+
+    <main id="view-overview" class="container">
+      <section class="card toolbar-card">
+        <div class="toolbar-row">
+          <div class="toolbar-group">
+            <span class="label">统计窗口:</span>
+            <div id="window-seg" class="segmented">
+              <button data-win="today" class="active">今日</button>
+              <button data-win="yesterday">昨日</button>
+              <button data-win="24h">近 24h</button>
+              <button data-win="7d">近 7 天</button>
+              <button data-win="30d">近 30 天</button>
+              <button data-win="all">全部</button>
+              <button data-win="custom">自定义</button>
+            </div>
+            <span id="range-hint" class="muted small"></span>
+          </div>
+          <div class="toolbar-group">
+            <span class="label">设备:</span>
+            <select id="ov-device" class="select"></select>
+            <span class="label">模型:</span>
+            <select id="ov-model" class="select"></select>
+          </div>
+        </div>
+        <div id="custom-range-row" class="toolbar-row custom-range hidden">
+          <span class="label">开始时间:</span>
+          <input id="custom-start" type="datetime-local" class="input">
+          <span class="label">结束时间:</span>
+          <input id="custom-end" type="datetime-local" class="input">
+          <button id="btn-apply-custom" class="btn primary">应用</button>
+        </div>
+      </section>
+
+      <section id="kpi-grid" class="kpi-grid"></section>
+
+      <section class="charts-grid">
+        <div class="card chart-card">
+          <div class="card-head">
+            <h2>Token 用量时间分布</h2>
+            <div class="legend">
+              <span><i class="dot dot-cache"></i>缓存输入</span>
+              <span><i class="dot dot-input"></i>输入</span>
+              <span><i class="dot dot-output"></i>输出</span>
+            </div>
+          </div>
+          <div id="trend-hint" class="muted small">悬停或点击柱条查看该时段详细 Token 用量</div>
+          <div id="trend-chart" class="trend-chart"></div>
+        </div>
+
+        <div class="card chart-card">
+          <div class="card-head">
+            <h2>模型横向对比</h2>
+            <div id="metric-seg" class="segmented compact">
+              <button data-metric="tokens" class="active">Token</button>
+              <button data-metric="cost">金额</button>
+              <button data-metric="stream_tps">流式TPS</button>
+              <button data-metric="tps">TPS</button>
+              <button data-metric="ttft">TTFT</button>
+            </div>
+          </div>
+          <div id="model-compare" class="compare-list"></div>
+        </div>
+      </section>
+
+      <section id="device-summary-card" class="card table-card">
+        <div class="card-head">
+          <h2 id="device-summary-title">各设备使用汇总</h2>
+          <span class="muted small">点击设备行可快速筛选该设备</span>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table" id="device-table">
+            <thead>
+              <tr>
+                <th data-dsort="name">设备</th>
+                <th data-dsort="reqs" class="num">请求数</th>
+                <th data-dsort="input" class="num">输入</th>
+                <th data-dsort="output" class="num">输出</th>
+                <th data-dsort="cache_input" class="num">缓存输入</th>
+                <th data-dsort="cache_rate" class="num">缓存率</th>
+                <th data-dsort="cost" class="num">金额</th>
+                <th data-dsort="ttft" class="num">TTFT</th>
+                <th data-dsort="duration" class="num">耗时</th>
+                <th data-dsort="stream_tps" class="num">流式TPS</th>
+                <th data-dsort="tps" class="num">TPS</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card table-card">
+        <div class="card-head">
+          <h2 id="model-summary-title">各模型使用明细</h2>
+          <span class="muted small">点击模型行跳转该模型请求明细</span>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table" id="model-table">
+            <thead>
+              <tr>
+                <th data-msort="model">模型</th>
+                <th data-msort="reqs" class="num">请求数</th>
+                <th data-msort="input" class="num">输入</th>
+                <th data-msort="output" class="num">输出</th>
+                <th data-msort="cache_input" class="num">缓存输入</th>
+                <th data-msort="cache_rate" class="num">缓存率</th>
+                <th data-msort="cost" class="num">金额</th>
+                <th data-msort="ttft" class="num">TTFT</th>
+                <th data-msort="duration" class="num">耗时</th>
+                <th data-msort="stream_tps" class="num">流式TPS</th>
+                <th data-msort="tps" class="num">TPS</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <main id="view-requests" class="container hidden">
+      <section class="card toolbar-card">
+        <div class="toolbar-row">
+          <div class="toolbar-group">
+            <span class="label">设备:</span>
+            <select id="req-device" class="select"></select>
+            <span class="label">模型:</span>
+            <select id="req-model" class="select"></select>
+            <select id="req-status" class="select">
+              <option value="0">全部状态</option>
+              <option value="1">仅成功</option>
+              <option value="2">仅异常(失败/中断)</option>
+            </select>
+            <input id="req-search" type="search" class="input" placeholder="搜索会话 / 工作区 / 设备 / 模型 / ID">
+          </div>
+          <div class="toolbar-group">
+            <button id="btn-export-csv" class="btn">导出 CSV</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="req-summary-bar" class="card summary-bar"></section>
+
+      <section class="card table-card">
+        <div class="table-wrap">
+          <table class="data-table" id="req-table">
+            <thead>
+              <tr>
+                <th data-rsort="time">时间</th>
+                <th data-rsort="device">设备</th>
+                <th data-rsort="model">模型</th>
+                <th data-rsort="input" class="num">输入</th>
+                <th data-rsort="output" class="num">输出</th>
+                <th data-rsort="cache_input" class="num">缓存输入</th>
+                <th data-rsort="cache_rate" class="num">缓存率</th>
+                <th data-rsort="cost" class="num">金额</th>
+                <th data-rsort="ttft" class="num">TTFT</th>
+                <th data-rsort="duration" class="num">耗时</th>
+                <th data-rsort="stream_tps" class="num">流式TPS</th>
+                <th data-rsort="tps" class="num">TPS</th>
+                <th data-rsort="status" class="center">状态</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card pagination-bar">
+        <div class="toolbar-group">
+          <span class="muted small">每页</span>
+          <select id="req-page-size" class="select compact">
+            <option value="50">50</option>
+            <option value="100">100</option>
+            <option value="200">200</option>
+          </select>
+          <span class="muted small">条</span>
+          <span id="req-page-info" class="muted small">共 0 条 · 第 1 / 1 页</span>
+        </div>
+        <div class="toolbar-group">
+          <button id="pg-first" class="btn">首页</button>
+          <button id="pg-prev" class="btn">上一页</button>
+          <button id="pg-next" class="btn">下一页</button>
+          <button id="pg-last" class="btn">末页</button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Request detail drawer -->
+  <div id="detail-backdrop" class="drawer-backdrop hidden"></div>
+  <aside id="detail-drawer" class="drawer hidden" aria-label="请求详情">
+    <div class="drawer-head">
+      <h2>请求详情</h2>
+      <button id="btn-close-drawer" class="btn">关闭</button>
+    </div>
+    <div id="detail-body" class="drawer-body"></div>
+  </aside>
+
+  <!-- Settings modal -->
+  <div id="settings-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2>统计与界面设置</h2>
+        <button id="btn-close-settings" class="btn">关闭</button>
+      </div>
+      <div class="modal-body">
+        <div class="setting-field">
+          <label class="field-label">自动刷新间隔</label>
+          <select id="set-refresh" class="select full">
+            <option value="10000">10 秒</option>
+            <option value="30000" selected>30 秒</option>
+            <option value="60000">60 秒</option>
+            <option value="0">关闭自动刷新</option>
+          </select>
+        </div>
+        <div class="setting-field">
+          <label class="field-label">平均流式TPS / TPS 口径</label>
+          <select id="set-tps-mode" class="select full">
+            <option value="weighted">Token 加权（推荐）</option>
+            <option value="arithmetic">逐请求算术平均</option>
+          </select>
+        </div>
+        <label class="checkbox-row">
+          <input id="set-subagent" type="checkbox" checked>
+          <span>包含子代理（Subagent）请求</span>
+        </label>
+        <label class="checkbox-row">
+          <input id="set-interrupted" type="checkbox">
+          <span>将流式中断请求计入平均 TTFT / 耗时 / TPS</span>
+        </label>
+        <div id="set-auth-section" class="setting-field hidden">
+          <label class="field-label">访问鉴权</label>
+          <button id="btn-logout" class="btn danger">清除本地保存的密钥并重新验证</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

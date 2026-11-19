@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test-and-build:
+    name: Test & Cross-Compile Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test -race -count=1 ./...
+
+      - name: Verify cross-platform builds
+        run: |
+          mkdir -p /tmp/ci-build
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-H windowsgui" -o /tmp/ci-build/agy-stats.exe ./cmd/agy-stats
+          CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -o /tmp/ci-build/agy-stats-linux ./cmd/agy-stats
+          CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o /tmp/ci-build/agy-stats-darwin ./cmd/agy-stats
+          CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -o /tmp/ci-build/agy-stats-server-linux-amd64 ./cmd/agy-stats-server
+          CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -o /tmp/ci-build/agy-stats-server-linux-arm64 ./cmd/agy-stats-server
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o /tmp/ci-build/agy-stats-server.exe ./cmd/agy-stats-server
