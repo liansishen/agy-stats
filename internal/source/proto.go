@@ -432,11 +432,12 @@ func DecodeStepTimestamps(data []byte) (StepTimestamps, error) {
 
 // NormalizeBaseModel returns (normalizedKey, displayName) for base model grouping.
 // Effort/tier suffixes and backend routing aliases (e.g. "gemini-4-hydrogen-tiered-high",
-// "gemini-flash-worker-agy") are merged under the canonical base model.
+// "gemini-flash-worker-agy", "gemini-pro-orchestrator-neon") are merged under the canonical base model.
 func NormalizeBaseModel(rawBase, fullLabel string) (string, string) {
 	rawTrim := strings.TrimSpace(rawBase)
 	rawLower := strings.ToLower(rawTrim)
-	stripped := stripEffortParens(strings.TrimSpace(fullLabel))
+	fullTrim := strings.TrimSpace(fullLabel)
+	stripped := stripEffortParens(fullTrim)
 
 	rawKey := canonicalizeModelKey(rawLower)
 	strippedSlug := canonicalizeModelKey(slugifyModelName(stripped))
@@ -445,22 +446,48 @@ func NormalizeBaseModel(rawBase, fullLabel string) (string, string) {
 	if strippedSlug != "" && (key == "" || isCanonicalFamilySlug(strippedSlug)) {
 		key = strippedSlug
 	}
+	orchKey, orchDisp := normalizeOrchestratorLabel(fullTrim)
+	if (key == "" || key == "orchestrator") && orchKey != "" {
+		key = orchKey
+	}
 	if key == "" {
 		return "unknown", "Unknown"
 	}
 
 	display := stripped
+	if orchDisp != "" && (display == "" || strings.EqualFold(display, "orchestrator")) {
+		display = orchDisp
+	}
 	if key == "gemini-4-hydrogen" && (display == "" || strings.Contains(strings.ToLower(display), "hydrogen")) {
 		display = "Gemini 4 Hydrogen"
 	}
+	if d, ok := canonicalModelDisplay(key); ok && key != rawLower && (display == "" || strings.EqualFold(display, "orchestrator")) {
+		display = d
+	}
 	if display == "" {
-		if d, ok := canonicalModelDisplay(key); ok && key != rawLower {
-			display = d
-		} else {
-			display = rawTrim
-		}
+		display = rawTrim
 	}
 	return key, display
+}
+
+func normalizeOrchestratorLabel(fullLabel string) (string, string) {
+	lower := strings.ToLower(fullLabel)
+	if !strings.HasPrefix(lower, "orchestrator (") || !strings.HasSuffix(lower, ")") {
+		return "", ""
+	}
+	inner := strings.TrimSpace(lower[len("orchestrator (") : len(lower)-1])
+	switch inner {
+	case "carbon":
+		return "gemini-4-carbon", "Gemini 4 Carbon"
+	case "neon":
+		return "gemini-4-neon", "Gemini 4 Neon"
+	case "argon":
+		return "gemini-4-argon", "Gemini 4 Argon"
+	case "hydrogen":
+		return "gemini-4-hydrogen", "Gemini 4 Hydrogen"
+	default:
+		return "", ""
+	}
 }
 
 func slugifyModelName(s string) string {
@@ -480,6 +507,12 @@ func canonicalizeModelKey(key string) string {
 	switch {
 	case key == "gemini-flash-worker-agy", strings.HasPrefix(key, "gemini-4-hydrogen"):
 		return "gemini-4-hydrogen"
+	case key == "gemini-pro-orchestrator", key == "gemini-pro-orchestrator-carbon":
+		return "gemini-4-carbon"
+	case key == "gemini-pro-orchestrator-neon":
+		return "gemini-4-neon"
+	case key == "gemini-pro-orchestrator-argon":
+		return "gemini-4-argon"
 	}
 	return key
 }
@@ -501,6 +534,8 @@ func canonicalModelDisplay(key string) (string, bool) {
 		return "Gemini 4 Carbon", true
 	case "gemini-4-neon":
 		return "Gemini 4 Neon", true
+	case "gemini-4-argon":
+		return "Gemini 4 Argon", true
 	default:
 		return "", false
 	}

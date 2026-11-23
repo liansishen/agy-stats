@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"agy-stats/internal/model"
+	"agy-stats/internal/source"
 	"agy-stats/internal/syncproto"
 )
 
@@ -260,6 +261,7 @@ func (m *Manager) Sync(ctx context.Context, localRecords []model.RequestRecord) 
 	remoteChanged := false
 	for _, dto := range pulled {
 		rec := dto.ToModel(true)
+		rec.ModelBase, rec.ModelBaseDisplay = source.NormalizeBaseModel(rec.ModelBase, rec.ModelBaseDisplay)
 		m.remoteRecords[rec.ID] = rec
 		remoteChanged = true
 	}
@@ -528,6 +530,10 @@ func (m *Manager) loadMirrorLocked() {
 		m.syncedHashes = p.SyncedHashes
 	}
 	if p.RemoteRecords != nil {
+		for id, rec := range p.RemoteRecords {
+			rec.ModelBase, rec.ModelBaseDisplay = source.NormalizeBaseModel(rec.ModelBase, rec.ModelBaseDisplay)
+			p.RemoteRecords[id] = rec
+		}
 		m.remoteRecords = p.RemoteRecords
 	}
 	if p.Devices != nil {

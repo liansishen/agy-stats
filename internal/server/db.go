@@ -69,6 +69,10 @@ func OpenDB(dbPath string) (*DB, error) {
 		_ = sqlDB.Close()
 		return nil, err
 	}
+	if err := d.normalizeStoredModels(); err != nil {
+		_ = sqlDB.Close()
+		return nil, err
+	}
 	return d, nil
 }
 
@@ -141,6 +145,124 @@ func (d *DB) loadInitialState() error {
 	}
 	d.stateRev = 1
 	d.mu.Unlock()
+	return nil
+}
+
+// normalizeStoredModels migrates persisted request rows whose model_base or model_base_display
+// changes under current NormalizeBaseModel rules, keeping content_hash and server_seq consistent.
+func (d *DB) normalizeStoredModels() error {
+	type modelPair struct {
+		base string
+		disp string
+	}
+
+	rows, err := d.sqlDB.Query(`SELECT DISTINCT model_base, model_base_display FROM requests`)
+	if err != nil {
+		return err
+	}
+	var stalePairs []modelPair
+	for rows.Next() {
+		var mb, md string
+		if err := rows.Scan(&mb, &md); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		normBase, normDisp := source.NormalizeBaseModel(mb, md)
+		if normBase != mb || normDisp != md {
+			stalePairs = append(stalePairs, modelPair{base: mb, disp: md})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return err
+	}
+	_ = rows.Close()
+
+	if len(stalePairs) == 0 {
+		return nil
+	}
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	tx, err := d.sqlDB.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var toUpdate []syncproto.RecordDTO
+	for _, pair := range stalePairs {
+		mRows, err := tx.Query(`
+SELECT
+	id, device_id, account, conversation_id, gen_idx, conversation_title, workspace, is_subagent,
+	timestamp_ms, first_token_ms, completed_ms,
+	model_base, model_base_display,
+	input_uncached, cache_read, cache_creation, output_tokens,
+	context_size, context_limit, ttft_ns, stream_dur_ns,
+	response_id, status
+FROM requests
+WHERE model_base = ? AND model_base_display = ?
+`, pair.base, pair.disp)
+		if err != nil {
+			return err
+		}
+		for mRows.Next() {
+			var dto syncproto.RecordDTO
+			var subInt, statusInt int
+			if err := mRows.Scan(
+				&dto.ID, &dto.DeviceID, &dto.Account, &dto.ConversationID, &dto.GenIdx,
+				&dto.ConversationTitle, &dto.Workspace, &subInt,
+				&dto.TimestampMs, &dto.FirstTokenMs, &dto.CompletedMs,
+				&dto.ModelBase, &dto.ModelBaseDisplay,
+				&dto.InputUncached, &dto.CacheRead, &dto.CacheCreation, &dto.OutputTokens,
+				&dto.ContextSize, &dto.ContextLimit, &dto.TTFTNs, &dto.StreamDurNs,
+				&dto.ResponseID, &statusInt,
+			); err != nil {
+				_ = mRows.Close()
+				return err
+			}
+			dto.IsSubagent = subInt != 0
+			dto.Status = uint8(statusInt)
+			toUpdate = append(toUpdate, dto)
+		}
+		if err := mRows.Err(); err != nil {
+			_ = mRows.Close()
+			return err
+		}
+		_ = mRows.Close()
+	}
+
+	if len(toUpdate) == 0 {
+		return nil
+	}
+
+	updStmt, err := tx.Prepare(`
+UPDATE requests
+SET model_base = ?, model_base_display = ?, content_hash = ?, server_seq = ?, updated_ms = ?
+WHERE id = ?
+`)
+	if err != nil {
+		return err
+	}
+	defer updStmt.Close()
+
+	seq := d.latestSeq
+	nowMs := time.Now().UnixMilli()
+	for _, dto := range toUpdate {
+		dto.ModelBase, dto.ModelBaseDisplay = source.NormalizeBaseModel(dto.ModelBase, dto.ModelBaseDisplay)
+		hash := int64(dto.ContentHash())
+		seq++
+		if _, err := updStmt.Exec(dto.ModelBase, dto.ModelBaseDisplay, hash, seq, nowMs, dto.ID); err != nil {
+			return fmt.Errorf("normalize request %s: %w", dto.ID, err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	d.latestSeq = seq
+	d.stateRev++
 	return nil
 }
 

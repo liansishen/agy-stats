@@ -177,3 +177,61 @@ func TestMultiDeviceEndToEndSyncMergeAndOfflineFallback(t *testing.T) {
 		t.Fatalf("LoadConfig mismatch: %+v", loaded)
 	}
 }
+
+func TestMirrorCacheNormalizesLegacyOrchestratorModels(t *testing.T) {
+	mirrorPath := filepath.Join(t.TempDir(), "mirror-legacy.gob")
+	cfg := Config{
+		DataDir:     t.TempDir(),
+		SyncEnabled: true,
+		ServerURL:   "http://127.0.0.1:8090",
+		DeviceID:    "pc-local",
+		DeviceName:  "LocalPC",
+	}
+	now := time.Now().Truncate(time.Second)
+
+	mgr1 := NewManager(cfg, mirrorPath)
+	mgr1.mu.Lock()
+	mgr1.remoteRecords["rem:0"] = model.RequestRecord{
+		ID:               "rem:0",
+		DeviceID:         "pc-remote",
+		DeviceName:       "RemotePC",
+		ConversationID:   "rem",
+		GenIdx:           0,
+		Timestamp:        now.Add(-2 * time.Minute),
+		ModelBase:        "gemini-pro-orchestrator",
+		ModelBaseDisplay: "Orchestrator",
+		DetailLoaded:     true,
+	}
+	mgr1.remoteRecords["rem:1"] = model.RequestRecord{
+		ID:               "rem:1",
+		DeviceID:         "pc-remote",
+		DeviceName:       "RemotePC",
+		ConversationID:   "rem",
+		GenIdx:           1,
+		Timestamp:        now.Add(-1 * time.Minute),
+		ModelBase:        "gemini-pro-orchestrator-neon",
+		ModelBaseDisplay: "Orchestrator",
+		DetailLoaded:     true,
+	}
+	mgr1.saveMirrorLocked()
+	mgr1.mu.Unlock()
+
+	mgr2 := NewManager(cfg, mirrorPath)
+	snap := mgr2.MergeSnapshot(&model.Snapshot{
+		Revision: 1,
+		LoadedAt: now,
+	})
+	if len(snap.Records) != 2 {
+		t.Fatalf("expected 2 restored remote records, got %d", len(snap.Records))
+	}
+	got := make(map[string]model.RequestRecord, len(snap.Records))
+	for _, r := range snap.Records {
+		got[r.ID] = r
+	}
+	if got["rem:0"].ModelBase != "gemini-4-carbon" || got["rem:0"].ModelBaseDisplay != "Gemini 4 Carbon" {
+		t.Fatalf("expected rem:0 normalized to Gemini 4 Carbon, got %+v", got["rem:0"])
+	}
+	if got["rem:1"].ModelBase != "gemini-4-neon" || got["rem:1"].ModelBaseDisplay != "Gemini 4 Neon" {
+		t.Fatalf("expected rem:1 normalized to Gemini 4 Neon, got %+v", got["rem:1"])
+	}
+}

@@ -246,3 +246,121 @@ func TestServerAuthIngestChangesAndWebStats(t *testing.T) {
 		t.Fatalf("ListDevices failed: err=%v devs=%+v", err, devs)
 	}
 }
+
+func TestOpenDBNormalizesStoredOrchestratorModels(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "legacy.db")
+
+	db1, err := OpenDB(dbPath)
+	if err != nil {
+		t.Fatalf("OpenDB initial: %v", err)
+	}
+	nowMs := time.Now().Truncate(time.Second).UnixMilli()
+	if _, err := db1.sqlDB.ExecContext(ctx, `
+INSERT INTO devices (device_id, device_name, os, arch, last_seen_ms, updated_ms)
+VALUES ('dev-legacy', 'LegacyPC', 'linux', 'amd64', ?, ?)
+`, nowMs, nowMs); err != nil {
+		db1.Close()
+		t.Fatalf("insert device: %v", err)
+	}
+	for i, legacy := range []struct {
+		id   string
+		base string
+		disp string
+	}{
+		{"conv-legacy:0", "gemini-pro-orchestrator", "Orchestrator"},
+		{"conv-legacy:1", "gemini-pro-orchestrator-neon", "Orchestrator"},
+	} {
+		seq := int64(i + 1)
+		if _, err := db1.sqlDB.ExecContext(ctx, `
+INSERT INTO requests (
+	id, device_id, account, conversation_id, gen_idx, conversation_title, workspace, is_subagent,
+	timestamp_ms, first_token_ms, completed_ms,
+	model_base, model_base_display,
+	input_uncached, cache_read, cache_creation, output_tokens,
+	context_size, context_limit, ttft_ns, stream_dur_ns,
+	response_id, status, content_hash, server_seq, updated_ms
+) VALUES (?, 'dev-legacy', '', 'conv-legacy', ?, 'Legacy Orch', '/repo', 0, ?, 0, 0, ?, ?, 1000, 2000, 0, 300, 3000, 512000, 1000000000, 2000000000, '', 0, 12345, ?, ?)
+`, legacy.id, i, nowMs+int64(i*1000), legacy.base, legacy.disp, seq, nowMs); err != nil {
+			db1.Close()
+			t.Fatalf("insert legacy row %s: %v", legacy.id, err)
+		}
+	}
+	if err := db1.Close(); err != nil {
+		t.Fatalf("close db1: %v", err)
+	}
+
+	db2, err := OpenDB(dbPath)
+	if err != nil {
+		t.Fatalf("OpenDB reopen: %v", err)
+	}
+	defer db2.Close()
+
+	recs, _, err := db2.AllRecords(ctx)
+	if err != nil || len(recs) != 2 {
+		t.Fatalf("AllRecords after migration: len=%d err=%v", len(recs), err)
+	}
+	gotByID := make(map[string]model.RequestRecord, len(recs))
+	for _, r := range recs {
+		gotByID[r.ID] = r
+	}
+	if gotByID["conv-legacy:0"].ModelBase != "gemini-4-carbon" || gotByID["conv-legacy:0"].ModelBaseDisplay != "Gemini 4 Carbon" {
+		t.Fatalf("unexpected carbon migration: %+v", gotByID["conv-legacy:0"])
+	}
+	if gotByID["conv-legacy:1"].ModelBase != "gemini-4-neon" || gotByID["conv-legacy:1"].ModelBaseDisplay != "Gemini 4 Neon" {
+		t.Fatalf("unexpected neon migration: %+v", gotByID["conv-legacy:1"])
+	}
+
+	ch, err := db2.GetChanges(ctx, 2, 100)
+	if err != nil {
+		t.Fatalf("GetChanges after migration: %v", err)
+	}
+	if len(ch.Records) != 2 || ch.NextSeq != 4 || ch.HasMore {
+		t.Fatalf("expected 2 updated records with seq 3..4, got %+v", ch)
+	}
+
+	// Re-ingesting the same record under legacy labels must remain idempotent after normalization.
+	ingRes, err := db2.UpsertBatch(ctx, syncproto.IngestRequest{
+		DeviceID:   "dev-legacy",
+		DeviceName: "LegacyPC",
+		Records: []syncproto.RecordDTO{
+			syncproto.FromModel(model.RequestRecord{
+				ID:                "conv-legacy:0",
+				ConversationID:    "conv-legacy",
+				GenIdx:            0,
+				ConversationTitle: "Legacy Orch",
+				Workspace:         "/repo",
+				Timestamp:         time.UnixMilli(nowMs),
+				ModelBase:         "gemini-pro-orchestrator",
+				ModelBaseDisplay:  "Orchestrator",
+				InputUncached:     1000,
+				CacheRead:         2000,
+				OutputTokens:      300,
+				ContextSize:       3000,
+				ContextLimit:      512000,
+				TTFT:              time.Second,
+				StreamDur:         2 * time.Second,
+				Status:            model.StatusOK,
+			}, "dev-legacy", "LegacyPC", true),
+		},
+	})
+	if err != nil {
+		t.Fatalf("idempotent UpsertBatch after migration: %v", err)
+	}
+	if ingRes.Updated != 0 || ingRes.LatestSeq != 4 {
+		t.Fatalf("expected idempotent re-ingest (updated=0, latestSeq=4), got %+v", ingRes)
+	}
+
+	if err := db2.Close(); err != nil {
+		t.Fatalf("close db2: %v", err)
+	}
+	db3, err := OpenDB(dbPath)
+	if err != nil {
+		t.Fatalf("OpenDB third open: %v", err)
+	}
+	defer db3.Close()
+	ch3, err := db3.GetChanges(ctx, 4, 100)
+	if err != nil || len(ch3.Records) != 0 || ch3.NextSeq != 4 {
+		t.Fatalf("expected no-op on subsequent reopen, got %+v err=%v", ch3, err)
+	}
+}

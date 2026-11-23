@@ -27,7 +27,18 @@ func TestNormalizeBaseModel(t *testing.T) {
 		{"gemini-4-carbon-tiered-high", "Gemini 4 Carbon (High)", "gemini-4-carbon", "Gemini 4 Carbon"},
 		{"", "Gemini 4 Carbon (High)", "gemini-4-carbon", "Gemini 4 Carbon"},
 		{"gemini-4-neon", "", "gemini-4-neon", "gemini-4-neon"},
-		{"gemini-pro-orchestrator", "Orchestrator (Carbon)", "gemini-pro-orchestrator", "Orchestrator"},
+		{"gemini-pro-orchestrator", "Orchestrator (Carbon)", "gemini-4-carbon", "Gemini 4 Carbon"},
+		{"gemini-pro-orchestrator", "Orchestrator", "gemini-4-carbon", "Gemini 4 Carbon"},
+		{"gemini-pro-orchestrator", "", "gemini-4-carbon", "Gemini 4 Carbon"},
+		{"gemini-pro-orchestrator-carbon", "Orchestrator (Carbon)", "gemini-4-carbon", "Gemini 4 Carbon"},
+		{"gemini-pro-orchestrator-neon", "Orchestrator (Neon)", "gemini-4-neon", "Gemini 4 Neon"},
+		{"gemini-pro-orchestrator-neon", "Orchestrator", "gemini-4-neon", "Gemini 4 Neon"},
+		{"gemini-pro-orchestrator-neon", "", "gemini-4-neon", "Gemini 4 Neon"},
+		{"gemini-pro-orchestrator-argon", "Orchestrator (Argon)", "gemini-4-argon", "Gemini 4 Argon"},
+		{"gemini-pro-orchestrator-argon", "Orchestrator", "gemini-4-argon", "Gemini 4 Argon"},
+		{"", "Orchestrator (Carbon)", "gemini-4-carbon", "Gemini 4 Carbon"},
+		{"", "Orchestrator (Neon)", "gemini-4-neon", "Gemini 4 Neon"},
+		{"", "Orchestrator (Argon)", "gemini-4-argon", "Gemini 4 Argon"},
 		{"", "", "unknown", "Unknown"},
 	}
 	for _, tc := range cases {
@@ -135,6 +146,10 @@ func TestStoreSyncRealLocalDirIfPresent(t *testing.T) {
 			strings.Contains(strings.ToLower(r.ModelBaseDisplay), "hydrogen") ||
 			strings.Contains(strings.ToLower(r.ModelBase), "flash-worker") {
 			hydrogenKeys[r.ModelBase] = r.ModelBaseDisplay
+		}
+		if strings.Contains(strings.ToLower(r.ModelBase), "orchestrator") ||
+			strings.EqualFold(strings.TrimSpace(r.ModelBaseDisplay), "orchestrator") {
+			t.Fatalf("expected orchestrator record to normalize to underlying base model, got key=%q disp=%q", r.ModelBase, r.ModelBaseDisplay)
 		}
 	}
 	if len(hydrogenKeys) > 1 {
