@@ -65,7 +65,7 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="-s -w" -o agy-stats-ser
 ## CI 与自动发布
 
 - `.github/workflows/ci.yml`：每次推送到 `main` 或提交 Pull Request 时自动执行 `go vet`、`go test -race` 与全平台交叉编译校验。
-- `.github/workflows/release.yml`：推送形如 `v1.0.0` 的 Git Tag 时，自动跑全量测试、构建各平台客户端与服务端归档包、生成 `SHA256SUMS.txt` 并发布 GitHub Release。
+- `.github/workflows/release.yml`：推送形如 `v1.0.0` 的 Git Tag 时，自动跑全量测试、构建各平台客户端与服务端归档包、生成 `SHA256SUMS.txt`，并从 `CHANGELOG.md` 提取对应版本说明（未匹配时自动回退为提交记录摘要）发布 GitHub Release。
 
 ## License
 

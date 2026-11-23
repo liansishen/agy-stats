@@ -110,6 +110,61 @@ jobs:
           (cd release && sha256sum * > SHA256SUMS.txt)
           ls -lh release/
 
+      - name: Generate Release Notes
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p stage
+          python3 - <<'PY'
+          import os, re, subprocess
+
+          version = os.environ["VERSION"].strip()
+          repo = os.environ.get("REPO", "liansishen/agy-stats").strip()
+          candidates = {version, version.lstrip("v"), f"v{version.lstrip('v')}"}
+
+          notes = ""
+          if os.path.exists("CHANGELOG.md"):
+              with open("CHANGELOG.md", "r", encoding="utf-8") as f:
+                  content = f.read()
+              matches = list(re.finditer(r"^## \[([^\]]+)\][^\n]*\n", content, flags=re.MULTILINE))
+              for i, m in enumerate(matches):
+                  tag_name = m.group(1).strip()
+                  if tag_name in candidates:
+                      start = m.end()
+                      end = matches[i + 1].start() if i + 1 < len(matches) else len(content)
+                      notes = content[start:end].strip()
+                      break
+
+          if not notes:
+              has_tag = subprocess.run(
+                  ["git", "rev-parse", "--verify", f"refs/tags/{version}"],
+                  capture_output=True, text=True
+              ).returncode == 0
+              target_ref = version if has_tag else "HEAD"
+              prev_tag = subprocess.run(
+                  ["git", "describe", "--tags", "--abbrev=0", f"{target_ref}^"],
+                  capture_output=True, text=True
+              ).stdout.strip()
+              rev_range = f"{prev_tag}..{target_ref}" if prev_tag else target_ref
+              commits = subprocess.run(
+                  ["git", "log", rev_range, "--no-merges", "--pretty=format:- %s (%h)"],
+                  capture_output=True, text=True
+              ).stdout.strip()
+              lines = ["## 更新内容", "", commits if commits else f"- Release {version}", ""]
+              if prev_tag:
+                  lines.append(f"**完整变更对比**：https://github.com/{repo}/compare/{prev_tag}...{version}")
+              else:
+                  lines.append(f"**完整提交记录**：https://github.com/{repo}/commits/{version}")
+              notes = "\n".join(lines).strip()
+
+          with open("stage/RELEASE_NOTES.md", "w", encoding="utf-8") as f:
+              f.write(notes + "\n")
+          print(f"Generated stage/RELEASE_NOTES.md ({len(notes)} bytes)")
+          PY
+
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -119,8 +174,11 @@ jobs:
           set -euo pipefail
           if gh release view "$VERSION" >/dev/null 2>&1; then
             gh release upload "$VERSION" release/* --clobber
+            gh release edit "$VERSION" \
+              --title "agy-stats ${VERSION}" \
+              --notes-file stage/RELEASE_NOTES.md
           else
             gh release create "$VERSION" release/* \
               --title "agy-stats ${VERSION}" \
-              --generate-notes
+              --notes-file stage/RELEASE_NOTES.md
           fi
