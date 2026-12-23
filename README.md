@@ -69,4 +69,4 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="-s -w" -o agy-stats-ser
 
 ## License
 
-[MIT](LICENSE)
+[MITNC-1.0](LICENSE) (`LicenseRef-MITNC-1.0`)
